@@ -5,7 +5,6 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.DataContext
-import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -53,7 +52,6 @@ class AiTerminalBridgeService(
         null
     }
 
-    private val legacyReworkedTerminalHelper = LegacyReworkedTerminalHelper(project)
     private val log = Logger.getInstance(AiTerminalBridgeService::class.java)
     private val openCodeTerminalStartInProgress = AtomicBoolean(false)
     private val openCode2TerminalStartInProgress = AtomicBoolean(false)
@@ -61,7 +59,6 @@ class AiTerminalBridgeService(
     private val piTerminalStartInProgress = AtomicBoolean(false)
     private val codexTerminalStartInProgress = AtomicBoolean(false)
     private val aiFrontendTerminals: MutableMap<Any, AiTerminalRegistration> = Collections.synchronizedMap(IdentityHashMap())
-    private val aiLegacyReworkedTerminals: MutableMap<TerminalWidget, AiTerminalRegistration> = Collections.synchronizedMap(IdentityHashMap())
     private val aiClassicTerminals: MutableMap<TerminalWidget, AiTerminalRegistration> = Collections.synchronizedMap(IdentityHashMap())
 
     /** Writes directly to the active AI terminal input. */
@@ -115,7 +112,7 @@ class AiTerminalBridgeService(
         }
 
         val widget = TerminalToolWindowManager.findWidgetByContent(content)
-        return widget != null && (widget in aiLegacyReworkedTerminals || widget in aiClassicTerminals)
+        return widget != null && widget in aiClassicTerminals
     }
 
     internal fun unregisterAiTerminalContent(content: Content) {
@@ -127,7 +124,6 @@ class AiTerminalBridgeService(
 
         val widget = TerminalToolWindowManager.findWidgetByContent(content)
         if (widget != null) {
-            aiLegacyReworkedTerminals.remove(widget)?.let(::unregisterAiTerminal)
             aiClassicTerminals.remove(widget)?.let(::unregisterAiTerminal)
         }
     }
@@ -504,15 +500,7 @@ class AiTerminalBridgeService(
                             val workingDirectoryString = workingDirectory.toString()
                             val registration = AiTerminalRegistration(tool, tabId, cleanup)
                             val result = startFrontendTerminal(tabName, workingDirectoryString, command, toolName, registration)
-                                ?: if (shouldSkipLegacyReworkedTerminal(toolName)) {
-                                    startClassicTerminal(tabName, workingDirectoryString, command, toolName, registration)
-                                } else {
-                                    startLegacyReworkedTerminal(tabName, workingDirectoryString, command, toolName, registration)
-                                        ?: run {
-                                            notifyLegacyReworkedFallbackIfNeeded(toolName)
-                                            startClassicTerminal(tabName, workingDirectoryString, command, toolName, registration)
-                                        }
-                                }
+                                ?: startClassicTerminal(tabName, workingDirectoryString, command, toolName, registration)
                             if (result is BridgeResult.Error) {
                                 failTerminalStart(tabId, cleanup, result.message)
                             }
@@ -549,10 +537,6 @@ class AiTerminalBridgeService(
         }
     }
 
-    private fun shouldSkipLegacyReworkedTerminal(toolName: String): Boolean {
-        return (toolName == OPEN_CODE_TAB_NAME || toolName == OPEN_CODE_2_TAB_NAME) && ideBaselineVersion() in 251..252
-    }
-
     private fun startFrontendTerminal(tabName: String, workingDirectory: String, command: String, toolName: String, registration: AiTerminalRegistration): BridgeResult? {
         val helper = frontendHelper ?: return null
         return try {
@@ -567,31 +551,6 @@ class AiTerminalBridgeService(
             }
         } catch (exception: Throwable) {
             notify(project, "The new terminal is unavailable; falling back to Classic Terminal: ${exception.message}", NotificationType.WARNING)
-            null
-        }
-    }
-
-    private fun startLegacyReworkedTerminal(tabName: String, workingDirectory: String, command: String, toolName: String, registration: AiTerminalRegistration): BridgeResult? {
-        return try {
-            val widget = legacyReworkedTerminalHelper.createAiTerminal(tabName, workingDirectory)
-                ?: return null
-            legacyReworkedTerminalHelper.runCommand(
-                widget = widget,
-                command = command,
-                successMessage = "$toolName terminal started",
-                failurePrefix = "Failed to run $command",
-                onCommandSent = {
-                    registerAiTerminal(TargetTerminal.LegacyReworked(widget), registration)
-                },
-                onCommandFailed = {
-                    val result = startClassicTerminal(tabName, workingDirectory, command, toolName, registration)
-                    if (result is BridgeResult.Error) {
-                        notify(project, result.message, NotificationType.WARNING)
-                    }
-                }
-            )
-        } catch (exception: Throwable) {
-            notify(project, "Reworked Terminal is unavailable; falling back to Classic Terminal: ${exception.message}", NotificationType.WARNING)
             null
         }
     }
@@ -667,33 +626,9 @@ class AiTerminalBridgeService(
         }
     }
 
-    private fun notifyLegacyReworkedFallbackIfNeeded(toolName: String) {
-        when (ideBaselineVersion()) {
-            251 -> notify(
-                project,
-                "Started $toolName using Classic Terminal.",
-                NotificationType.WARNING
-            )
-            252 -> notify(
-                project,
-                "Started $toolName using Classic Terminal.",
-                NotificationType.WARNING
-            )
-        }
-    }
-
-    private fun ideBaselineVersion(): Int {
-        return ApplicationInfo.getInstance().build.baselineVersion
-    }
-
     private fun injectDirectInput(terminal: TargetTerminal, payload: String, settleAtLineEnd: Boolean): BridgeResult {
         return when (terminal) {
             is TargetTerminal.Classic -> injectClassicDirectInput(terminal.widget, payload, settleAtLineEnd)
-            is TargetTerminal.LegacyReworked -> legacyReworkedTerminalHelper.injectDirectInput(
-                terminal.widget,
-                payload,
-                settleAtLineEnd
-            )
             is TargetTerminal.Frontend -> {
                 val helper = frontendHelper
                     ?: return BridgeResult.Error("The new terminal API is unavailable in this IDE.")
@@ -705,10 +640,6 @@ class AiTerminalBridgeService(
     private fun registerAiTerminal(terminal: TargetTerminal, registration: AiTerminalRegistration) {
         when (terminal) {
             is TargetTerminal.Classic -> aiClassicTerminals[terminal.widget] = registration
-            is TargetTerminal.LegacyReworked -> {
-                aiLegacyReworkedTerminals[terminal.widget] = registration
-                project.service<AiTerminalFileLinkService>().setupWidget(terminal.widget)
-            }
             is TargetTerminal.Frontend -> {
                 aiFrontendTerminals[terminal.tab] = registration
                 project.service<AiTerminalFileLinkService>().setupFrontendTab(terminal.tab)
@@ -722,7 +653,6 @@ class AiTerminalBridgeService(
 
         return when (terminal) {
             is TargetTerminal.Classic -> terminal.widget in aiClassicTerminals
-            is TargetTerminal.LegacyReworked -> terminal.widget in aiLegacyReworkedTerminals
             is TargetTerminal.Frontend -> terminal.tab in aiFrontendTerminals
         }
     }
@@ -753,9 +683,6 @@ class AiTerminalBridgeService(
                 .forEach { tab -> aiFrontendTerminals.remove(tab)?.let(::unregisterAiTerminal) }
         }
 
-        aiLegacyReworkedTerminals.keys.filter { widget -> !legacyReworkedTerminalHelper.isWidgetContentExists(widget) }
-            .forEach { widget -> aiLegacyReworkedTerminals.remove(widget)?.let(::unregisterAiTerminal) }
-
         aiClassicTerminals.keys.filter { widget ->
             try {
                 widget.ttyConnector?.isConnected != true
@@ -773,11 +700,6 @@ class AiTerminalBridgeService(
                 return TargetTerminal.Frontend(tab)
             }
         }
-        for ((widget, registration) in aiLegacyReworkedTerminals) {
-            if (registration.tool == tool && isUsable(TargetTerminal.LegacyReworked(widget))) {
-                return TargetTerminal.LegacyReworked(widget)
-            }
-        }
         for ((widget, registration) in aiClassicTerminals) {
             if (registration.tool == tool && isUsable(TargetTerminal.Classic(widget))) {
                 return TargetTerminal.Classic(widget)
@@ -791,12 +713,8 @@ class AiTerminalBridgeService(
             is TargetTerminal.Frontend -> {
                 frontendHelper?.selectTab(terminal.tab)
             }
-            is TargetTerminal.Classic, is TargetTerminal.LegacyReworked -> {
-                val widget = when (terminal) {
-                    is TargetTerminal.Classic -> terminal.widget
-                    is TargetTerminal.LegacyReworked -> terminal.widget
-                    is TargetTerminal.Frontend -> return
-                }
+            is TargetTerminal.Classic -> {
+                val widget = terminal.widget
                 val toolWindow = TerminalToolWindowManager.getInstance(project).toolWindow ?: return
                 toolWindow.activate(Runnable {
                     val content = findContentForWidget(toolWindow, widget) ?: return@Runnable
@@ -871,23 +789,21 @@ class AiTerminalBridgeService(
 
     private fun classicTerminalFromDataContext(dataContext: DataContext): TerminalWidget? {
         return JBTerminalWidget.TERMINAL_DATA_KEY.getData(dataContext)?.asNewWidget()
+            ?.takeIf { it is ShellTerminalWidget }
     }
 
     /** Prefer the frontend terminal, then the Classic Terminal. */
     private fun selectedTerminal(): TargetTerminal? {
         return frontendHelper?.selectedTerminal()?.let { TargetTerminal.Frontend(it) }
-            ?: selectedClassicOrLegacyTerminal()
+            ?: selectedClassicTerminal()
     }
 
-    private fun selectedClassicOrLegacyTerminal(): TargetTerminal? {
+    private fun selectedClassicTerminal(): TargetTerminal? {
         val toolWindow = TerminalToolWindowManager.getInstance(project).toolWindow ?: return null
         val selectedContent = toolWindow.contentManager.selectedContent ?: return null
         val widget = TerminalToolWindowManager.findWidgetByContent(selectedContent) ?: return null
-        return if (legacyReworkedTerminalHelper.isReworkedWidget(widget)) {
-            TargetTerminal.LegacyReworked(widget)
-        } else {
-            TargetTerminal.Classic(widget)
-        }
+        if (widget !is ShellTerminalWidget) return null
+        return TargetTerminal.Classic(widget)
     }
 
     /** Checks terminal availability: TTY connection for Classic, tab existence for frontend terminals. */
@@ -900,7 +816,6 @@ class AiTerminalBridgeService(
                     false
                 }
             }
-            is TargetTerminal.LegacyReworked -> legacyReworkedTerminalHelper.isWidgetContentExists(terminal.widget)
             is TargetTerminal.Frontend -> frontendHelper?.isTabExists(terminal.tab) == true
         }
     }
@@ -950,7 +865,6 @@ class AiTerminalBridgeService(
     /** Terminal abstraction: Classic or frontend (the tab is a TerminalToolWindowTab at runtime). */
     private sealed class TargetTerminal {
         data class Classic(val widget: TerminalWidget) : TargetTerminal()
-        data class LegacyReworked(val widget: TerminalWidget) : TargetTerminal()
         data class Frontend(val tab: Any) : TargetTerminal()
     }
 

@@ -6,7 +6,7 @@ This plugin provides five main capabilities:
 
 1. Opens and manages AI terminal tabs for OpenCode, Claude Code, Pi, and Codex.
 2. Sends selected text, diagnostics, console errors, and `@path` references from the IDE into an active AI terminal.
-3. Adds orange overlay-diamond file links to frontend/reworked terminal editors.
+3. Adds orange overlay-diamond file links to frontend terminal editors.
 4. Monitors AI turns, captures file snapshots, and shows diffs after a turn finishes.
 5. Generates commit messages from selected changes in the Commit panel.
 
@@ -33,7 +33,6 @@ This plugin provides five main capabilities:
 - `AiTerminalFileLinkService.kt` scans terminal documents and adds clickable file-reference overlays using `FilterPatterns` and `PathUtils`.
 - `AiTerminalDropService.kt` sends dragged files/folders as `@path` references.
 - `FrontendTerminalHelper.kt` adapts newer terminal APIs through reflection.
-- `LegacyReworkedTerminalHelper.kt` adapts older/reworked terminal APIs through reflection.
 - `AiTerminalToolsMenuRegistrar.kt` registers plugin actions in IDE menus and toolbars.
 
 ### `filter/` and `jump/`

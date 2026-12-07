@@ -15,7 +15,6 @@ src/main/kotlin/io/github/q110/aiterminaltools/
 │   ├── AiTerminalDropService.kt           # Drag-and-drop path sending
 │   ├── AiTerminalToolsMenuRegistrar.kt    # Registers actions in IDE menus and toolbars
 │   ├── FrontendTerminalHelper.kt          # New frontend terminal API adapter
-│   ├── LegacyReworkedTerminalHelper.kt    # Older/reworked terminal API adapter
 │   ├── AiCliRunner.kt                     # OpenCode, Claude Code, Pi and Codex CLI execution
 │   ├── GenerateCommitMessageAction.kt     # AI commit message generation
 │   ├── SendSelectionToAiTerminalAction.kt # Send selected code to an AI terminal
@@ -59,14 +58,13 @@ src/main/kotlin/io/github/q110/aiterminaltools/
 ## Terminal Compatibility
 
 - Frontend: IDE 2025.3+ uses the newer terminal tabs API through reflection.
-- Legacy Reworked: IDE 2025.1–2025.2 uses the older Reworked Terminal API through reflection.
-- Classic: fallback path using `ShellTerminalWidget` and the TTY connector.
+- Classic: fallback path using `ShellTerminalWidget` and the TTY connector, including on IDE versions without the frontend API.
 
 `AiTerminalBridgeService` selects the best available implementation and keeps the rest of the plugin independent of terminal API changes.
 
 ## Terminal File Links
 
-`AiTerminalFileLinkService` scans reworked/frontend terminal editor documents and combines three reference sources: text matches from `FilterPatterns` (file paths, `@path`, Markdown links), OSC 8 hyperlinks from the frontend terminal output model, and console-style editor hyperlinks. Hyperlink references win over overlapping text matches. Paths are resolved through `PathUtils` (project index, absolute paths outside the project, and `~/.opencode/plan` fallback); clicking a marker uses the jump hyperlink handlers.
+`AiTerminalFileLinkService` scans frontend terminal editor documents and combines text matches from `FilterPatterns` (file paths, `@path`, Markdown links) with OSC 8 hyperlinks from the frontend terminal output model. OSC 8 hyperlinks win over overlapping text matches. Paths are resolved through `PathUtils` (project index, absolute paths outside the project, and `~/.opencode/plan` fallback); clicking a marker uses the jump hyperlink handlers.
 
 ## AI Turn Diff Integration
 

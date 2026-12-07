@@ -2,7 +2,6 @@
 package io.github.q110.aiterminaltools.bridge
 
 import com.intellij.execution.filters.HyperlinkInfo
-import com.intellij.execution.impl.EditorHyperlinkSupport
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -22,7 +21,6 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
-import com.intellij.terminal.ui.TerminalWidget
 import io.github.q110.aiterminaltools.filter.FilterPatterns
 import io.github.q110.aiterminaltools.filter.displayPath
 import io.github.q110.aiterminaltools.filter.findProjectPath
@@ -89,11 +87,6 @@ class AiTerminalFileLinkService(
                 // The frontend terminal is optional on older IDE builds.
             }
         }
-    }
-
-    fun setupWidget(widget: TerminalWidget) {
-        log.info("File-link setup requested for reworked terminal ${widget.javaClass.name}")
-        scheduleMultiSetup("reworked terminal", { getReworkedEditors(widget) }, 0)
     }
 
     fun setupFrontendTab(tab: Any) {
@@ -190,18 +183,13 @@ class AiTerminalFileLinkService(
             .submit(AppExecutorUtil.getAppExecutorService())
     }
 
-    /** Combine text-based, OSC 8 hyperlink, and console hyperlink references; hyperlinks win over text overlaps */
+    /** Combine text-based and OSC 8 hyperlink references; hyperlinks win over text overlaps */
     private fun computeReferences(editor: Editor, text: CharSequence, tracker: EditorTracker): List<FileRef> {
         val osc8Refs = findOsc8References(editor, tracker.modelProvider)
-        val consoleRefs = findConsoleHyperlinkReferences(editor).filter { ref ->
+        val textRefs = findFileReferences(text).filter { ref ->
             osc8Refs.none { osc -> ref.offset < osc.linkEndOffset && osc.offset < ref.linkEndOffset }
         }
-        val textRefs = findFileReferences(text).filter { ref ->
-            val overlapping = osc8Refs.any { osc -> ref.offset < osc.linkEndOffset && osc.offset < ref.linkEndOffset } ||
-                consoleRefs.any { con -> ref.offset < con.linkEndOffset && con.offset < ref.linkEndOffset }
-            !overlapping
-        }
-        return textRefs + osc8Refs + consoleRefs
+        return textRefs + osc8Refs
     }
 
     /** Resolve a path from within an already running non-blocking read action */
@@ -472,71 +460,6 @@ class AiTerminalFileLinkService(
             }
         }
         return Osc8ScanResult(refs, if (drops.isEmpty()) null else drops.entries.joinToString { "${it.key}=${it.value}" })
-    }
-
-    /**
-     * References from console-style hyperlinks installed by the reworked (Gen1) terminal.
-     * Only local file destinations are converted; web links keep their native navigation.
-     */
-    private fun findConsoleHyperlinkReferences(editor: Editor): List<FileRef> {
-        val support = try {
-            EditorHyperlinkSupport.get(editor, false)
-        } catch (_: Throwable) {
-            return emptyList()
-        } ?: return emptyList()
-
-        val links = try {
-            support.hyperlinks
-        } catch (_: Throwable) {
-            return emptyList()
-        }
-
-        val refs = mutableListOf<FileRef>()
-        for ((highlighter, info) in links) {
-            try {
-                val url = hyperlinkInfoUrl(info) ?: continue
-                val path = localPathFromUri(url) ?: continue
-                val target = resolvePathSync(path) ?: continue
-
-                val start = highlighter.getStartOffset()
-                val end = highlighter.getEndOffset()
-                if (start >= end) continue
-                refs.add(
-                    FileRef(
-                        offset = start,
-                        reference = path,
-                        fileName = path.substringAfterLast('/'),
-                        requestedPath = path,
-                        candidates = listOf(target),
-                        hasLineNumber = false,
-                        lineNumber = 1,
-                        endLineNumber = null,
-                        target = target,
-                        linkEndOffset = end,
-                        arrowAfter = true
-                    )
-                )
-            } catch (exception: Throwable) {
-                log.debug("Console hyperlink processing failed: ${exception.message}")
-            }
-        }
-        return refs
-    }
-
-    /** Best-effort URL extraction from a console hyperlink info */
-    private fun hyperlinkInfoUrl(info: HyperlinkInfo): String? {
-        for (name in listOf("getUrl", "getURL")) {
-            val method = info.javaClass.methods.firstOrNull {
-                it.name == name && it.parameterCount == 0 && it.returnType == String::class.java
-            } ?: continue
-            val value = try {
-                method.invoke(info) as? String
-            } catch (_: Throwable) {
-                null
-            } ?: continue
-            if (value.isNotBlank()) return value
-        }
-        return null
     }
 
     /**
@@ -972,34 +895,6 @@ class AiTerminalFileLinkService(
             } catch (_: Throwable) {
                 10
             }
-        }
-
-        private fun getReworkedEditors(widget: TerminalWidget): List<Editor> {
-            val editors = mutableListOf<Editor>()
-            try {
-                val viewField = widget.javaClass.getDeclaredField("view")
-                viewField.isAccessible = true
-                val view = viewField.get(widget) ?: return editors
-                val outputView = view.javaClass.getMethod("getOutputView").invoke(view)
-                if (outputView != null) {
-                    val editorField = outputView.javaClass.getDeclaredField("editor")
-                    editorField.isAccessible = true
-                    (editorField.get(outputView) as? Editor)?.let { editors.add(it) }
-                }
-                try {
-                    val altField = view.javaClass.getDeclaredField("alternateBufferView")
-                    altField.isAccessible = true
-                    val altView = altField.get(view)
-                    if (altView != null) {
-                        val altEditorField = altView.javaClass.getDeclaredField("editor")
-                        altEditorField.isAccessible = true
-                        (altEditorField.get(altView) as? Editor)?.let { alt ->
-                            if (editors.none { it === alt }) editors.add(alt)
-                        }
-                    }
-                } catch (_: Throwable) {}
-            } catch (_: Throwable) {}
-            return editors
         }
 
         private fun getFrontendEditors(tab: Any): List<Editor> {
