@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "io.github.forstjiri"
-version = "0.7.4"
+version = "0.7.6"
 
 kotlin {
     jvmToolchain(25)
@@ -53,6 +53,12 @@ dependencies {
 }
 
 intellijPlatform {
+    pluginVerification {
+        ides {
+            create(platformType, platformVersion)
+        }
+    }
+
     publishing {
         token.set(providers.environmentVariable("PUBLISH_TOKEN"))
         channels.set(listOf("default"))
@@ -88,6 +94,8 @@ intellijPlatform {
             </ul>
         """.trimIndent()
         changeNotes = """
+            Fix Send Diagnostic to AI Terminal availability by reading document diagnostic highlighters.
+
             Add arrow overlays for Markdown and OSC 8 links to local files (e.g. OpenCode plans in ~/.opencode/plan), with file-name fallback outside the project.
 
             Fix file references followed by a sentence period, blocked turn events on the single-threaded event server, the OpenCode V2 scan fallback for turns without write events, snapshots now captured via synchronous execute.before/after tool hooks, and console error inlays rescheduled from write actions.

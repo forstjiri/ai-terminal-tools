@@ -2,13 +2,14 @@
 package io.github.q110.aiterminaltools.bridge
 
 import com.intellij.icons.AllIcons
+import com.intellij.codeInsight.daemon.impl.HighlightInfo
 import com.intellij.openapi.util.Iconable
 import javax.swing.Icon
-import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerEx
 import com.intellij.codeInsight.intention.IntentionAction
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.impl.DocumentMarkupModel
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
@@ -31,24 +32,23 @@ class SendDiagnosticToAiTerminalAction : IntentionAction, DumbAware, Iconable {
         val offset = editor.caretModel.offset
         var bestSeverityVal = -1
         var bestMessage: String? = null
+        val documentMarkupModel = DocumentMarkupModel.forDocument(editor.document, project, false)
 
-        DaemonCodeAnalyzerEx.processHighlights(
-            editor.document,
-            project,
-            HighlightSeverity.WEAK_WARNING,
-            offset,
-            offset,
-        ) { info ->
-            val severity = info.severity
-            if (severity != HighlightSeverity.ERROR && severity != HighlightSeverity.WARNING && severity != HighlightSeverity.WEAK_WARNING) {
-                return@processHighlights true
+        for (markupModel in listOf(documentMarkupModel, editor.markupModel).distinct()) {
+            for (highlighter in markupModel.allHighlighters) {
+                if (!highlighter.isValid || offset < highlighter.startOffset || offset > highlighter.endOffset) continue
+
+                val info = HighlightInfo.fromRangeHighlighter(highlighter) ?: continue
+                val severity = info.severity
+                if (severity != HighlightSeverity.ERROR && severity != HighlightSeverity.WARNING && severity != HighlightSeverity.WEAK_WARNING) {
+                    continue
+                }
+                val message = DiagnosticPayload.message(info.description, info.toolTip)
+                if (message != null && severity.myVal > bestSeverityVal) {
+                    bestSeverityVal = severity.myVal
+                    bestMessage = message
+                }
             }
-            val message = DiagnosticPayload.message(info.description, info.toolTip)
-            if (message != null && severity.myVal > bestSeverityVal) {
-                bestSeverityVal = severity.myVal
-                bestMessage = message
-            }
-            true
         }
 
         return bestMessage
