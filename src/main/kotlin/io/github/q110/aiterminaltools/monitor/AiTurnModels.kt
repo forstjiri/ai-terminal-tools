@@ -29,7 +29,7 @@ enum class AiChangeDetectionStrategy {
 val AiTool.changeDetection: AiChangeDetectionStrategy
     get() = when (this) {
         AiTool.OPENCODE, AiTool.CLAUDE_CODE, AiTool.PI -> AiChangeDetectionStrategy.WRITE_EVENTS
-        AiTool.OPENCODE_V2 -> AiChangeDetectionStrategy.WRITE_EVENTS_OR_SCAN_FALLBACK
+        AiTool.OPENCODE_V2 -> AiChangeDetectionStrategy.WRITE_EVENTS
         AiTool.CODEX -> AiChangeDetectionStrategy.ALWAYS_SCAN
     }
 

@@ -286,13 +286,13 @@ class AiTurnOpenCodeV2Installer(
               return e.sessionID || e.sessionId || input.sessionID || input.sessionId || "";
             }
 
-            async function postWriteEvent(type, event) {
+            async function postWriteEvent(ctx, type, event) {
               if (!aittIsWriteToolName(event && event.tool, WRITE_TOOL_NAMES)) return;
               const paths = aittUnique(hookPaths(event && event.input));
               if (!paths.length) return;
               const extra = { paths: paths };
               const sid = hookSessionId(event);
-              if (sid) extra.sessionID = sid;
+              if (sid) extra.sessionID = await rootSessionId(ctx, sid);
               await post(type, extra);
             }
 
@@ -308,10 +308,10 @@ class AiTurnOpenCodeV2Installer(
 
                 if (ctx.tool && typeof ctx.tool.hook === "function") {
                   try {
-                    await ctx.tool.hook("execute.before", (event) => postWriteEvent("before_write", event));
+                    await ctx.tool.hook("execute.before", (event) => postWriteEvent(ctx, "before_write", event));
                     await ctx.tool.hook("execute.after", (event) => {
                       if ((event && event.status) !== "completed") return;
-                      return postWriteEvent("file_changed", event);
+                      return postWriteEvent(ctx, "file_changed", event);
                     });
                     await debug("tool hooks registered");
                   } catch (error) {

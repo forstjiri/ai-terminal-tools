@@ -46,11 +46,13 @@ class AiTurnMonitorService(
     fun unregisterTab(tabId: String) {
         val removed = tabs.remove(tabId)
         if (removed?.tool == AiTool.OPENCODE_V2) rewriteOpenCodeV2Bridge()
-        val turn = turns.remove(tabId)
-        if (turn != null && turn.changedFiles.isNotEmpty()) {
-            log.info("Tab $tabId unregistered with ${turn.changedFiles.size} uncommitted changes, finishing turn")
-            submitTurnTask {
-                refreshAndShowDiff(turn)
+        for (key in turns.filterValues { it.tabId == tabId }.keys) {
+            val turn = turns.remove(key) ?: continue
+            if (turn.changedFiles.isNotEmpty()) {
+                log.info("Tab $tabId unregistered with ${turn.changedFiles.size} uncommitted changes, finishing turn")
+                submitTurnTask {
+                    refreshAndShowDiff(turn)
+                }
             }
         }
     }
@@ -115,8 +117,18 @@ class AiTurnMonitorService(
         }
     }
 
+    /**
+     * One OpenCode 2 tab can run several sessions at once, so each session gets its own turn;
+     * otherwise their edits and turn boundaries would be mixed in a single per-tab turn.
+     */
+    private fun turnKey(tab: AiTerminalTabContext, event: AiTurnEvent): String {
+        val sessionId = event.sessionId
+        return if (tab.tool == AiTool.OPENCODE_V2 && !sessionId.isNullOrBlank()) "${tab.tabId}#$sessionId" else tab.tabId
+    }
+
     private fun startTurn(tab: AiTerminalTabContext, event: AiTurnEvent) {
-        val existing = turns[tab.tabId]
+        val key = turnKey(tab, event)
+        val existing = turns[key]
         if (existing != null) {
             if (isOpenCodeTool(tab.tool) && attachOpenCodeSessionIfMissing(tab, existing, event)) {
                 return
@@ -130,7 +142,7 @@ class AiTurnMonitorService(
 
             // Claude normally ends with Stop; finish the previous turn if a new one starts first.
             log.info("Previous turn ${existing.turnId} for tab ${tab.tabId} not finished, auto-finishing")
-            turns.remove(tab.tabId, existing)
+            turns.remove(key, existing)
             submitTurnTask {
                 collectScanDetectedChanges(existing)
                 runOnTurnEndCommand(existing)
@@ -141,7 +153,7 @@ class AiTurnMonitorService(
         }
 
         val turnId = UUID.randomUUID().toString()
-        turns[tab.tabId] = AiTurnState(
+        turns[key] = AiTurnState(
             turnId = turnId,
             tabId = tab.tabId,
             tool = tab.tool,
@@ -150,7 +162,7 @@ class AiTurnMonitorService(
             upstreamSessionId = event.sessionId
         )
         submitTurnTask {
-            captureBaselineIfNeeded(turns[tab.tabId])
+            captureBaselineIfNeeded(turns[key])
         }
         log.info("Started turn $turnId for tab ${tab.tabId}, session=${event.sessionId}")
     }
@@ -168,11 +180,12 @@ class AiTurnMonitorService(
     }
 
     private fun turnForWriteEvent(tab: AiTerminalTabContext, event: AiTurnEvent): AiTurnState? {
-        val existing = turns[tab.tabId]
+        val key = turnKey(tab, event)
+        val existing = turns[key]
         if (existing == null) {
             log.debug("${event.type} received but no active turn for tab ${tab.tabId}, auto-starting turn")
             startTurn(tab, event)
-            return turns[tab.tabId]
+            return turns[key]
         }
 
         if (isDifferentKnownOpenCodeSession(tab, existing, event)) {
@@ -185,7 +198,7 @@ class AiTurnMonitorService(
         }
 
         if (isOpenCodeTool(tab.tool) && attachOpenCodeSessionIfMissing(tab, existing, event)) {
-            return turns[tab.tabId]
+            return turns[key]
         }
 
         return existing
@@ -200,7 +213,7 @@ class AiTurnMonitorService(
         val eventSessionId = event.sessionId
         if (turn.upstreamSessionId.isNullOrBlank() && !eventSessionId.isNullOrBlank()) {
             // file_changed/before_write may arrive before busy; use the write event to fill in sessionID.
-            turns[tab.tabId] = turn.copy(upstreamSessionId = eventSessionId)
+            turns[turnKey(tab, event)] = turn.copy(upstreamSessionId = eventSessionId)
             log.debug("Attached OpenCode session $eventSessionId to turn ${turn.turnId}")
             return true
         }
@@ -250,7 +263,8 @@ class AiTurnMonitorService(
     }
 
     private fun finishTurn(tab: AiTerminalTabContext, event: AiTurnEvent, failed: Boolean) {
-        val turn = turns[tab.tabId]
+        val key = turnKey(tab, event)
+        val turn = turns[key]
         if (turn == null) {
             log.debug("turn_end received but no active turn for tab ${tab.tabId}")
             return
@@ -265,7 +279,7 @@ class AiTurnMonitorService(
             return
         }
 
-        if (!turns.remove(tab.tabId, turn)) {
+        if (!turns.remove(key, turn)) {
             log.debug("Turn ${turn.turnId} was already finished for tab ${tab.tabId}")
             return
         }
@@ -306,7 +320,9 @@ class AiTurnMonitorService(
                         "Fallback scan for turn ${turn.turnId}: ${scanned.size} changed file(s) " +
                             "(no write events received)"
                     )
-                    turn.changedFiles.addAll(scanned)
+                    // Files already claimed by other concurrent turns (other sessions) are not ours.
+                    val claimed = turns.values.filter { it !== turn }.flatMap { it.changedFiles }.toSet()
+                    turn.changedFiles.addAll(scanned.filter { it !in claimed })
                 }
             AiChangeDetectionStrategy.WRITE_EVENTS -> Unit
         }

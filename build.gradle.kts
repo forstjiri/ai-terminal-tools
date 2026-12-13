@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "io.github.forstjiri"
-version = "0.7.6"
+version = "0.7.7"
 
 kotlin {
     jvmToolchain(25)
@@ -94,11 +94,7 @@ intellijPlatform {
             </ul>
         """.trimIndent()
         changeNotes = """
-            Fix Send Diagnostic to AI Terminal availability by reading document diagnostic highlighters.
-
-            Add arrow overlays for Markdown and OSC 8 links to local files (e.g. OpenCode plans in ~/.opencode/plan), with file-name fallback outside the project.
-
-            Fix file references followed by a sentence period, blocked turn events on the single-threaded event server, the OpenCode V2 scan fallback for turns without write events, snapshots now captured via synchronous execute.before/after tool hooks, and console error inlays rescheduled from write actions.
+            Fix OpenCode 2 turn diffs when several sessions run in one terminal tab: each session now has its own turn, so the diff shows only files that session's tools reported as changed. Subagent edits are attributed to the parent session, and the project-scan fallback is disabled for OpenCode 2.
         """.trimIndent()
 
         ideaVersion {
